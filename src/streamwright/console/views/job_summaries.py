@@ -55,8 +55,11 @@ def _latest(*times):
 
 
 def _merged(found):
-    """Each job once, from every store's part (`found`: {store: part})."""
-    jobs = {}
+    """
+    Each job once, from every store's part (`found`: {store: part}), and the names of the jobs that ran in the period
+    (a run started or a batch made in it).
+    """
+    jobs, ran = {}, set()
 
     def job_of(name, store):
         entry = jobs.setdefault(name, {"job": name, "health": "ok", "scopes": {}, "acknowledged": 0, "last_run": None,
@@ -81,11 +84,13 @@ def _merged(found):
                                      "batches": run["batches"]}
             entry["last"] = _latest(entry["last"], run["started_at"])
         for name, statuses in part["runs"].items():
+            ran.add(name)
             runs = job_of(name, store)["runs"]
             for status, count in statuses.items():
                 runs["statuses"][status] = runs["statuses"].get(status, 0) + count
                 runs["total"] += count
         for name, totals in part["totals"].items():
+            ran.add(name)
             rows, outbox = job_of(name, store)["rows"], totals["outbox"]
             rows["written"] += totals["rows_written"]
             rows["applied"] += outbox.get("applied", 0) + outbox.get("sent", 0)
@@ -95,23 +100,25 @@ def _merged(found):
         worst = next((health for health in HEALTHS if entry["scopes"].get(health)), "ok")
         entry["health"] = "failed" if (entry["last_run"] or {}).get("status") == "failed" else worst
         entry["stores"].sort()
-    return list(jobs.values())
+    return list(jobs.values()), ran
 
 
 def job_summaries(opened, *, job=None, health=None, since=None, until=None, sort="health", descending=None, limit=50,
                   offset=0, conditions=()):
     """
     A page of the client's jobs, each once, every store's (of one `job`, or those meeting the filter `conditions`,
-    filters.JOB_SUMMARY_FIELDS) and, of those, whose health is `health`: its scopes by health now, how many of them a
-    person acknowledged, its latest run (any time), its runs started and the rows of its batches made in [since, until)
-    (aware datetimes), its stores; sorted by `sort` (JOB_SUMMARY_SORTS: the worst health first by default, then the
-    newest; `descending` defaults to True for last and runs). With `total` (after every filter) and `counts`: each
-    health's number of jobs before the health filter.
+    filters.JOB_SUMMARY_FIELDS) that ran in [since, until) (aware datetimes: a run started or a batch made in it; with
+    neither, every job) and, of those, whose health is `health`: its scopes by health now, how many of them a person
+    acknowledged, its latest run (any time), its runs started and the rows of its batches made in the period, its
+    stores; sorted by `sort` (JOB_SUMMARY_SORTS: the worst health first by default, then the newest; `descending`
+    defaults to True for last and runs). With `total` (after every filter), `counts`: each health's number of jobs
+    before the health filter, and `outside`: the jobs the other filters would show that did not run in the period.
     """
     opened, conditions = by_store(opened, conditions)
     found, failed = each_store(opened, lambda store: _store_jobs(store, since, until))
-    jobs = [entry for entry in _merged(found)
-            if job in (None, entry["job"]) and meets(conditions, {"job": entry["job"]})]
+    merged, ran = _merged(found)
+    named = [entry for entry in merged if job in (None, entry["job"]) and meets(conditions, {"job": entry["job"]})]
+    jobs = named if since is None and until is None else [entry for entry in named if entry["job"] in ran]
     counts = {name: sum(1 for entry in jobs if entry["health"] == name) for name in HEALTHS}
     listed = [entry for entry in jobs if health is None or entry["health"] == health]
     descending = sort in ("last", "runs") if descending is None else descending
@@ -120,4 +127,4 @@ def job_summaries(opened, *, job=None, health=None, since=None, until=None, sort
     listed.sort(key=_KEYS[sort], reverse=descending)
     errors = dict(store_errors(opened, failed), **{name: PENDING for name, part in found.items() if part["pending"]})
     return {"client": opened.client.id, "jobs": listed[offset:offset + limit], "total": len(listed), "counts": counts,
-            "limit": limit, "offset": offset, "errors": errors}, failed
+            "outside": len(named) - len(jobs), "limit": limit, "offset": offset, "errors": errors}, failed

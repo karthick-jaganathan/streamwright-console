@@ -82,6 +82,10 @@
           overflow-wrap: anywhere; min-width: 180px; max-width: 420px; }
   .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; margin-bottom: 18px;
            overflow-x: auto; }
+  /* a panel that holds a menu or the filter panel: they open over what is below it, unclipped */
+  .panel.unclipped { overflow: visible; }
+  .panel.unclipped > :last-child, .panel.unclipped .att:last-child { border-radius: 0 0 9px 9px; }
+  .titlebar .filters { margin-bottom: 0; }
   .panel > h3 { margin: 0; padding: 12px 16px; border-bottom: 1px solid var(--line); font-size: 14px; display: flex;
                 align-items: center; gap: 10px; }
   .panel > h3 small { color: var(--muted); font-weight: 400; }

@@ -51,16 +51,18 @@ def _filter(fields):
 
 _ROUTES = MappingProxyType({
     "/v1/clients": ("list_clients", "the clients the caller may pick (no store is opened), and the logs link", ()),
-    "/v1/clients/{client}/overview": ("get_overview", "stores, jobs and scopes counted by health, failed runs, and how "
-                                      "many items need a person or were acknowledged", ()),
+    "/v1/clients/{client}/overview": ("get_overview", "stores, and in the period (any time without one) scopes counted "
+                                      "by health and failed runs; how many items need a person (any time) or were "
+                                      "acknowledged", ("since", "until")),
     "/v1/clients/{client}/jobs": ("list_jobs", "a page of the jobs and scopes (of one job), newest batch first: "
                                   "health, latest batch, last success, 24 hours, acknowledgement; with the total and "
                                   "each health's count",
                                   ("job", "health", "q", ("filter", "job_filter"), "store", "since", "until", "sort",
                                    "order", "limit", "offset")),
-    "/v1/clients/{client}/job-summaries": ("list_job_summaries", "a page of the jobs, each once: health, scopes by "
-                                           "health now, latest run, runs and rows in the period; with the total and "
-                                           "each health's count",
+    "/v1/clients/{client}/job-summaries": ("list_job_summaries", "a page of the jobs that ran in the period (all "
+                                           "without one), each once: health, scopes by health now, latest run, runs "
+                                           "and rows in the period; with the total, each health's count and how many "
+                                           "others did not run in the period (outside)",
                                            ("job", "health", ("filter", "job_summary_filter"), "since", "until",
                                             ("sort", "job_summary_sort"), "order", "limit", "offset")),
     "/v1/clients/{client}/jobs/{job}/batches": ("list_batches", "a job's batches, newest first",
