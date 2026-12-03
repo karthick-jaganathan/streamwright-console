@@ -1,0 +1,66 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "streamwright-console"
+version = "0.3.0"
+description = "A web console over many clients' StreamWright job state, attached as `sw console`."
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+authors = [
+    {name = "Karthick Jaganathan", email = "kjaganathan.sde@gmail.com"},
+]
+keywords = ["data", "pipeline", "etl", "console", "monitoring", "operations", "streamwright"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Database",
+    "Topic :: System :: Monitoring",
+]
+requires-python = ">=3.11"
+# core reads the clients' state databases and their lookups; the console adds the web server, sign-in and its own
+# tables (its users). aws_secretsmanager lookups need boto3 (pip install boto3).
+dependencies = [
+    "streamwright~=0.3.0",           # the current core minor, as streamwright-spark and -mcp: the release bumps all
+    "starlette>=0.40,<2",
+    "uvicorn>=0.30,<1",
+    "pyjwt[crypto]>=2.8,<3",
+    "requests>=2.25,<3",
+    "SQLAlchemy>=2.0,<3",
+]
+
+[project.urls]
+Homepage = "https://streamwright.net"
+Documentation = "https://docs.streamwright.net/console/"
+Repository = "https://github.com/karthick-jaganathan/streamwright-console"
+"Issue Tracker" = "https://github.com/karthick-jaganathan/streamwright-console/issues"
+
+# `sw console ...`, and console.yaml for `sw validate` and the MCP tools
+[project.entry-points."streamwright.commands"]
+console = "streamwright.console.cli:register_console"
+
+[project.entry-points."streamwright.service_configs"]
+console = "streamwright.console.config.service:CONSOLE"
+
+[project.optional-dependencies]
+test = [
+    "pytest>=8.0.0",
+    "httpx>=0.27",
+    "jsonschema>=4",
+]
+
+[tool.setuptools.packages.find]
+# `streamwright` is a namespace package shared with streamwright (core), streamwright-spark and the connectors
+where = ["src"]
+include = ["streamwright.console*"]
+
+[tool.setuptools.package-data]
+"streamwright.console" = ["guide.md", "static/*.html", "static/*.js", "static/*.css", "static/*.svg", "static/*.png"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

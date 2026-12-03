@@ -1,0 +1,48 @@
+# /*************************************************************************
+# * Copyright 2026 Karthick Jaganathan
+# *
+# * Licensed under the Apache License, Version 2.0 (the "License");
+# * you may not use this file except in compliance with the License.
+# * You may obtain a copy of the License at
+# *
+# * https://www.apache.org/licenses/LICENSE-2.0
+# *
+# * Unless required by applicable law or agreed to in writing, software
+# * distributed under the License is distributed on an "AS IS" BASIS,
+# * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# * See the License for the specific language governing permissions and
+# * limitations under the License.
+# **************************************************************************/
+
+# streamwright console: one client whose jobs keep their state in state.db beside this file (a job with
+# `runtime.state: {sqlite: state.db}` creates it). It never changes a batch; on a loopback bind there is no login, and
+# the local user may acknowledge a problem from the page (recorded as their OS user and host).
+#
+#   pip install streamwright-console
+#   streamwright validate examples/console.yaml
+#   streamwright console examples/console.yaml               # http://127.0.0.1:8090
+
+kind: console
+bind: 127.0.0.1:8090
+cache: {clients: 20, ttl: 10m}             # clients kept open at once; how long their looked-up secrets are kept
+
+clients:
+  local:                                   # its URL segment: /#/c/local/overview
+    name: Local jobs
+    stores:                                # each a serve.yaml `state` block: a url, or a connection and schema
+      main: {state: {url: "sqlite:///state.db"}}
+
+# Many clients, each with its own state database, and people who sign in (see README.md):
+#
+# bind: 0.0.0.0:8090
+# auth:
+#   api_keys: [{id: ops, sha256_env: SW_CONSOLE_OPS_SHA256}]
+#   login:                                 # the login page: console users, in the console's own database
+#     users: {url: "postgresql://console:{{ secrets.admin_db }}@admin-db/admin?schema=console"}
+#     session_secret_env: SW_CONSOLE_SESSION_SECRET
+# defaults:
+#   lookups:
+#     db: {type: aws_secretsmanager, secret_id: "sw/clients/{{ client.id }}/state", region: us-east-1}
+#   secrets:
+#     password: {lookup: {from: db, field: password}}
+# include: [clients/*.yaml]                # clients/acme.yaml: clients: {acme: {principals: [ops, alice], ...}}

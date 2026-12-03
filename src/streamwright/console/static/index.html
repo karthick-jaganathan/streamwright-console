@@ -1,0 +1,66 @@
+<!doctype html>
+<!-- Copyright 2026 Karthick Jaganathan. Licensed under the Apache License, Version 2.0. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>StreamWright Console</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- the SVG favicon, after a PNG one for browsers without SVG favicons (Safari), as the docs site has them -->
+<link rel="icon" type="image/png" sizes="192x192" href="/static/favicon.png">
+<link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
+<link rel="stylesheet" href="/static/style.css">
+<script type="module" src="/static/app.js"></script>
+</head>
+<body>
+<header class="top">
+  <div class="brand"><img src="/static/streamwright-logo-dark.svg" alt="StreamWright" width="147" height="26"><span>Console</span></div>
+  <div class="picker-wrap">
+    <div class="picker" id="picker" role="button" tabindex="0">
+      <span class="dot idle" id="picker-dot"></span><b id="picker-name">Pick a client</b>
+      <span class="stores" id="picker-stores"></span><span class="caret">▾</span>
+    </div>
+    <div class="dropdown" id="dropdown">
+      <input id="picker-search" placeholder="Search clients…" autocomplete="off">
+      <div id="picker-list"></div>
+    </div>
+  </div>
+  <div class="spacer"></div>
+  <span class="who hidden" id="who"><span class="avatar" id="who-initials"></span><span id="who-name"></span></span>
+  <a class="user" href="#" id="signout">sign out</a>
+</header>
+<div class="wrap">
+  <nav class="side" id="side">
+    <a data-nav="overview"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="3.5" width="7" height="8" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="5" rx="1.5"/><rect x="13.5" y="11.5" width="7" height="9" rx="1.5"/><rect x="3.5" y="14.5" width="7" height="6" rx="1.5"/></svg><span>Overview</span><span class="count hidden" id="nav-attention"></span></a>
+    <a data-nav="jobs"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6.5h11M9 12h11M9 17.5h11"/><path class="dots" d="M4.5 6.5h.01M4.5 12h.01M4.5 17.5h.01"/></svg><span>Jobs</span></a>
+    <a data-nav="job-runs"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 12a7.5 7.5 0 1 0 2.2-5.3"/><path d="M4.5 4.5v3.5H8"/><path d="M12 8v4.5l3 2"/></svg><span>Runs</span></a>
+    <a data-nav="runs"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4" width="17" height="7" rx="2"/><rect x="3.5" y="13" width="17" height="7" rx="2"/><path class="dots" d="M7.5 7.5h.01M7.5 16.5h.01"/></svg><span>Serve requests</span></a>
+    <a data-nav="leases"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="4.5" y="10.5" width="15" height="10" rx="2"/><path d="M8 10.5V7.5a4 4 0 0 1 8 0v3"/></svg><span>Leases</span></a>
+    <h6>Stores</h6>
+    <div id="side-stores"></div>
+  </nav>
+  <main id="main"></main>
+</div>
+<section class="login hidden" id="login">
+  <div class="panel"><div class="body">
+    <h1>Sign in</h1>
+    <div class="sub">to the StreamWright console.</div>
+    <div class="hidden" id="login-sso">
+      <button type="button" class="sso" id="login-sso-button"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4.5h4.5v15H14"/><path d="M3.5 12h11"/><path d="M10.5 8l4 4-4 4"/></svg><span id="login-sso-label">Sign in with SSO</span></button>
+      <div class="or hidden" id="login-or">or with a console user</div>
+    </div>
+    <form class="hidden" id="login-user">
+      <label>User name<input id="login-name" autocomplete="username" autocapitalize="off" spellcheck="false" required></label>
+      <label>Password<input type="password" id="login-password" autocomplete="current-password" required></label>
+      <button type="submit" class="primary">Sign in</button>
+    </form>
+    <div class="err hidden" id="login-error" role="alert"></div>
+    <details id="login-key"><summary>Use an API key or token</summary>
+      <div class="note" id="login-key-note">For scripts and tools: they see what their key may see.</div>
+      <form class="row" id="login-form"><input type="password" id="login-token" autocomplete="off" placeholder="API key or JWT">
+        <button type="submit">Sign in</button></form>
+    </details>
+    <div class="foot" id="login-foot">Kept in this tab only.</div>
+  </div></div>
+</section>
+</body>
+</html>
