@@ -35,7 +35,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.11", "3.12"]
+        python-version: ["3.12", "3.13"]
     # the console users' tables on every database the console takes
     services:
       postgres:
@@ -62,8 +62,11 @@ jobs:
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          # core comes from its release tag, so CI passes before that release reaches PyPI
-          pip install "streamwright @ git+https://github.com/karthick-jaganathan/streamwright.git@v0.3.0#subdirectory=core"
+          # core and the files connector the tests write through come from the core release tag, so CI passes before
+          # that release reaches PyPI
+          core="git+https://github.com/karthick-jaganathan/streamwright.git@v0.3.0"
+          pip install "streamwright @ $core#subdirectory=core"
+          pip install --no-deps "$core#subdirectory=connectors/readers/files"
           pip install -e ".[test]" "psycopg[binary]" pymysql "ruff==0.17.3"
 
       # Blocking: ruff (ruff.toml) and scripts/check_code_standards.py (vendored from streamwright)

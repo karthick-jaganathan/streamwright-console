@@ -1,7 +1,7 @@
 # Code standards: the same rules as streamwright's ruff.toml (streamwright docs/design/connector-contract.md
 # section 7), blocking through `make lint` (Makefile) and CI.
 line-length = 120
-target-version = "py311"
+target-version = "py312"
 extend-exclude = ["**/build", "**/.venv", "dist"]
 
 [lint]

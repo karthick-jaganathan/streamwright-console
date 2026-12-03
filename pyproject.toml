@@ -17,12 +17,12 @@ classifiers = [
     "Development Status :: 4 - Beta",
     "Intended Audience :: Developers",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
     "Topic :: Database",
     "Topic :: System :: Monitoring",
 ]
-requires-python = ">=3.11"
+requires-python = ">=3.12"
 # core reads the clients' state databases and their lookups; the console adds the web server, sign-in and its own
 # tables (its users). aws_secretsmanager lookups need boto3 (pip install boto3).
 dependencies = [

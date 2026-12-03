@@ -132,9 +132,22 @@ def _store(args, what, *, create=False):
     return None
 
 
+def _parse(parser, argv):
+    """
+    parser.parse_args(argv), also on Pythons whose argparse leaves a CONSOLE_YAML given after an option over
+    (3.12.0 to 3.12.6, and 3.13.0).
+    """
+    args, extra = parser.parse_known_args(argv)
+    if len(extra) == 1 and args.console_yaml is None and not extra[0].startswith("-"):
+        args.console_yaml = extra.pop()
+    if extra:
+        parser.error("unrecognized arguments: %s" % " ".join(extra))
+    return args
+
+
 def cmd_migrate(argv) -> int:
     """`console migrate [CONSOLE_YAML] [--url URL]`: create or upgrade the console's tables."""
-    store = _store(_parser("migrate").parse_args(argv), "migrate", create=True)
+    store = _store(_parse(_parser("migrate"), argv), "migrate", create=True)
     if store is None:
         return INVALID_INPUT
     try:
@@ -244,7 +257,7 @@ def _remove(store, args):
 
 def cmd_users(argv) -> int:
     """`console users list | add | password | remove`."""
-    args = _parser("users").parse_args(argv)
+    args = _parse(_parser("users"), argv)
     if args.action != "list" and not USER_ID.match(args.user):
         _say("users", "user %r: 1-64 letters, digits and . _ @ -, starting with a letter or digit" % args.user)
         return INVALID_INPUT
