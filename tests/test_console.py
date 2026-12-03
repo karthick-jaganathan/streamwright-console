@@ -214,6 +214,9 @@ def test_jobs_overview_and_attention_tell_what_needs_a_person(clients, caplog):
                                       attention=1, acknowledged=dict.fromkeys(("failed", "held", "rejected",
                                                                                "failed_runs"), 0))
     assert overview["stores"] == [{"name": "main", "reachable": True, "error": None, "migrations_pending": []}]
+    later = _get(client, "/v1/clients/acme/overview?since=2999-01-01").json()["counts"]   # the cards count the period
+    assert ({health: later[health] for health in reads.HEALTHS}, later["failed_runs"], later["attention"],
+            later["scopes"]) == (dict.fromkeys(reads.HEALTHS, 0), 0, 1, 2)    # what needs a person, the jobs: any time
     body = _get(client, "/v1/clients/acme/attention").json()
     items, job_id = body["items"], failing["last"]["job_id"]
     assert [(item["kind"], item["job"], item["status"]) for item in items] == [("failed", "orders_load", "failed")]
@@ -610,8 +613,12 @@ def test_jobs_are_listed_once_each_with_their_scopes_runs_and_rows(clients):
     assert listed("?health=ok")[0] == ["orders_export"] and listed("?job=feeds")[1] == 1
     assert listed("?filter=job:contains:orders&sort=job")[0] == ["orders_export", "orders_load"]
     assert listed("?filter=store:equals:other")[1] == 0
-    later = _get(client, summaries + "?since=2999-01-01").json()["jobs"]
-    assert len(later) == 3 and all(job["runs"]["total"] == 0 for job in later)    # the period counts runs and rows
+    later = _get(client, summaries + "?since=2999-01-01").json()
+    assert (later["jobs"], later["total"], later["counts"], later["outside"]) == ([], 0, none, 3)   # none ran then
+    hour = (now - datetime.timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    recent = _get(client, summaries + "?since=" + hour).json()     # feeds by its run alone, the others by run and batch
+    assert ([job["job"] for job in recent["jobs"]], recent["outside"]) == (["feeds", "orders_load", "orders_export"], 0)
+    assert _get(client, summaries).json()["outside"] == 0                                  # no period: every job
     job_id = _get(client, "/v1/clients/acme/jobs?health=failed").json()["jobs"][0]["last"]["job_id"]
     store.ack("orders_load", [(job_id, "failed", "customer:1000000001")], note=None, acked_by="ops@host")
     assert _get(client, summaries + "?job=orders_load").json()["jobs"][0]["acknowledged"] == 1

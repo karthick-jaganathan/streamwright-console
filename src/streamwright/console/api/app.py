@@ -25,8 +25,9 @@ ack_principals let the caller; the console writes nothing else).
                                                   (streamwright.console.api.login)
     GET /v1/clients                               the clients the caller may pick (no store is opened), the stores
                                                   the caller may acknowledge in, the logs link
-    GET /v1/clients/C/overview                    stores (reachable, pending migrations), jobs and scopes by health,
-                                                  how many items need a person and how many were acknowledged
+    GET /v1/clients/C/overview                    ?since=&until=   stores (reachable, pending migrations), and in
+                                                  the period scopes by health and failed runs; how many items need
+                                                  a person (any time) and how many were acknowledged
     GET /v1/clients/C/jobs                        ?job=&health=&q=&filter=&store=&since=&until=&sort=&order=&limit=
                                                   &offset=   a page of the jobs and scopes (a job's scopes), newest
                                                   batch first: health, latest batch, last success, 24 hours, its
@@ -196,8 +197,9 @@ class _Api(LoginRoutes, AckRoutes, LogRoutes):
 
     async def overview(self, request, principal):
         client = self._client(request, principal)
-        parse_query(request, ())
-        return await self._read(client, overview.overview)
+        query = parse_query(request, ("since", "until"), client)
+        return await self._read(client, lambda opened: overview.overview(
+            opened, since=query.get("since"), until=query.get("until")))
 
     async def jobs(self, request, principal):
         client = self._client(request, principal)

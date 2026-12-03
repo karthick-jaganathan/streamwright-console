@@ -440,14 +440,18 @@ function errorsNote(errors) {
                                                      "migrate): " + pending.join(", ") }) : null];
 }
 
+// a client's overview: its stores, then in its period (the last 15 minutes by default) its scopes counted by health and
+// its failed runs, and what needs a person
 async function overviewScreen(client) {
+  const period = viewOf(client, "attention", { acked: "no", kind: "all", limit: 25 });
   const sub = el("div", { class: "sub" }), cards = el("div", { class: "cards" });
   const card = (n, label, kind, link) => el(link ? "a" : "div", { class: "card " + (kind || ""), href: link && link.href,
                                                                     title: link && link.title },
     el("div", { class: "n", text: n }), el("div", { class: "l", text: label }));
   const told = (label, n) => n ? label + " · " + number(n) + " acknowledged" : label;
   const draw = async () => {                                    // the counts: again after an acknowledgement
-    const summary = await api("/v1/clients/" + encodeURIComponent(client.id) + "/overview");
+    const summary = await api("/v1/clients/" + encodeURIComponent(client.id) + "/overview" +
+                              queryString(rangeQuery(period)));
     state.overview = summary;
     renderStores(summary.stores.map(s => s.reachable && s.migrations_pending.length ?
                                       { ...s, reachable: false, error: "migrations-pending" } : s));
@@ -462,15 +466,18 @@ async function overviewScreen(client) {
        card(counts.held, told("Held", acked.held), "held"), card(counts.rejected, told("Rejected", acked.rejected), "rej"),
        card(counts.running, "Running", "run"), card(counts.ok, "OK", "ok"),
        card(counts.failed_runs || 0, told("Failed runs", acked.failed_runs), counts.failed_runs ? "fail" : "", {
-         href: "#/c/" + encodeURIComponent(client.id) + "/job-runs?status=failed",
+         href: "#/c/" + encodeURIComponent(client.id) + "/job-runs?status=failed&period=" +
+               encodeURIComponent(periodParam(period)),
          title: "jobs whose latest run failed where no batch shows it (a lookup, a database it could not reach)" }),
        card(pending, "Pending migrations"));
     return summary;
   };
   const summary = await draw();
   const attention = attentionPanel(client, () => Promise.all([draw(), attention.load()]));
+  const changed = () => { period.offset = 0; return Promise.all([draw(), attention.load()]); };
   main(el("div", { class: "titlebar" }, el("h1", { text: summary.name }),
-         refreshButton(() => overviewScreen(client))), sub, cards, attention.node);
+         el("div", { class: "filters" }, rangeControl(period, changed), refreshButton(() => overviewScreen(client)))),
+       sub, cards, attention.node);
   await attention.load();
 }
 
@@ -574,10 +581,10 @@ function attentionJob(client, entry, acked, done) {
       button));
 }
 
-// the overview's list: what needs a person, or (the other tab) what a person acknowledged; chips by kind, the filters
-// and the period (any time by default), a page at a time; `changed()`: after an acknowledgement (or its undo)
+// the overview's list: what needs a person, or (the other tab) what a person acknowledged; chips by kind and the
+// filters, in the overview's period, a page at a time; `changed()`: after an acknowledgement (or its undo)
 function attentionPanel(client, changed) {
-  const view = viewOf(client, "attention", { acked: "no", kind: "all", range: "all", limit: 25 });
+  const view = viewOf(client, "attention", { acked: "no", kind: "all", limit: 25 });
   const tabs = el("h3", { class: "ptabs", role: "tablist" }), chips = el("span", { class: "chips" });
   const notes = el("div"), list = el("div"), pages = el("div");
   let asked = 0;
@@ -603,23 +610,47 @@ function attentionPanel(client, changed) {
     const acked = view.acked === "yes", narrowed = view.filters.length || view.range !== "all" || view.kind !== "all";
     const switchTab = el("a", { href: "#", text: "Acknowledged", onclick: event => {
       event.preventDefault(); view.acked = "yes"; view.kind = "all"; view.offset = 0; load(); } });
+    // what needs a person from before the period (the menu's badge counts it, any time): say so, as the period hides it
+    const earlier = !acked && !view.filters.length && view.kind === "all" && view.range !== "all"
+      ? ((state.overview || {}).counts || {}).attention || 0 : 0;
+    const anyTime = el("a", { href: "#", text: "show any time", onclick: event => {
+      event.preventDefault(); Object.assign(view, { range: "all", offset: 0 }); route(); } });
     put(list, body.items.length ? [body.items.map(item => attentionItem(client, item, changed)),
                                    body.jobs.map(entry => attentionJob(client, entry, acked, changed))]
-      : el("div", { class: "empty" }, narrowed ? "No item matches." : acked ? "Nothing is acknowledged."
+      : el("div", { class: "empty" }, earlier ? ["Nothing in this period needs a person; " + number(earlier) +
+                                                 " earlier item(s) do: ", anyTime, "."]
+        : narrowed ? "No item matches." : acked ? "Nothing is acknowledged."
         : body.acknowledged ? ["Nothing needs a person. " + number(body.acknowledged) + " acknowledged item(s) are on the ",
                                switchTab, " tab."] : "Nothing needs a person."));
     put(pages, body.total > view.limit || view.offset ? pager(view, body.total, load) : null);
   };
   const filter = filterButton(view, ATTENTION_FIELDS, () => { view.offset = 0; load(); });
-  const bar = el("div", { class: "pbar" }, el("div", { class: "filters" }, chips, filter.button,
-                                               rangeControl(view, () => { view.offset = 0; load(); })), filter.kept);
-  return { node: el("div", {}, el("div", { class: "panel" }, tabs, bar, notes, list), pages), load };
+  const bar = el("div", { class: "pbar" }, el("div", { class: "filters" }, chips, filter.button), filter.kept);
+  return { node: el("div", {}, el("div", { class: "panel unclipped" }, tabs, bar, notes, list), pages), load };
 }
 
-// a job's page: its Summary, or its "scopes" or "runs" tab (`query`: what the tab starts at, e.g. "?scope=...")
+// a job's page: its Summary, or its "scopes" or "runs" tab (`query`: what the tab starts at, e.g. "?scope=...", or the
+// period it opens at, periodQuery's)
 function jobHash(client, job, tab, query) {
   return "#/c/" + encodeURIComponent(client.id) + "/job/" + encodeURIComponent(job) + (tab ? "/" + tab : "") +
     (query || "");
+}
+
+// a period as a link carries it (?period=): a preset's key, or custom:FROM:TO
+function periodParam(view) {
+  return view.range === "custom" ? ["custom", view.from, view.to].join(":") : view.range;
+}
+
+// the query a list's link to a job carries, so the job opens at the list's period
+function periodQuery(view) {
+  return "?period=" + encodeURIComponent(periodParam(view));
+}
+
+// the period a ?period= names, or null when it names none the console knows
+function periodOf(text) {
+  const [range, from, to] = (text || "").split(":");
+  if (range === "custom") return from && to ? { range, from, to } : null;
+  return RANGES.some(([key]) => key === range) ? { range, from: "", to: "" } : null;
 }
 
 // a link inside a clickable row: it opens its own page, not the row's
@@ -687,8 +718,7 @@ const DESCENDING = ["last", "duration", "rows", "queued", "started", "runs"];   
 const views = {};
 
 // a screen's query for a client (filters, sort, page), kept while the page is open; a list value repeats its name. A
-// list's period: the last 15 minutes, unless its screen says otherwise (Needs attention: any time, as a problem waits
-// for a person however old it is)
+// list's period: the last 15 minutes, unless its screen says otherwise (a run's batches: all of them)
 function viewOf(client, screen, defaults) {
   const key = client.id + "/" + screen;
   return views[key] = views[key] || { range: "15m", from: "", to: "", limit: 50, offset: 0, ...defaults };
@@ -1051,7 +1081,8 @@ const SERVE_RUN_FIELDS = [["job", "Job"], ["run", "Run id"], ["caller", "Caller"
 
 const HEALTH_ORDER = ["failed", "held", "rejected", "running", "ok"];
 
-// Jobs: each job once, the worst first: its scopes' health now, its latest run, its runs and rows in the period
+// Jobs: each job that ran in the period once, the worst first: its scopes' health now, its latest run, its runs and rows
+// in the period; a line under the list counts the jobs that did not run in it
 async function jobsScreen(client) {
   const view = viewOf(client, "jobs", { health: "all", sort: "health", order: "asc" });
   const chips = el("span", { class: "chips" }), notes = el("div"), box = el("div", { class: "panel", id: "jobs-table" });
@@ -1075,9 +1106,10 @@ async function jobsScreen(client) {
       const run = job.last_run, rows = job.rows;
       const lines = [[rows.written, "written"], [rows.applied, "applied"], [rows.rejected, "rejected", "issue rej"],
                      [rows.held, "held", "issue held"]].filter(([n]) => n);
-      return el("tr", { class: "click", onclick: () => location.hash = jobHash(client, job.job) },
+      const open = jobHash(client, job.job, null, periodQuery(view));
+      return el("tr", { class: "click", onclick: () => location.hash = open },
         el("td", {}, pill(job.health, HEALTH[job.health])),
-        el("td", {}, el("div", { class: "job" }, rowLink(jobHash(client, job.job), job.job))),
+        el("td", {}, el("div", { class: "job" }, rowLink(open, job.job))),
         el("td", {}, Object.keys(job.scopes).length
           ? el("div", { class: "hc" }, HEALTH_ORDER.filter(h => job.scopes[h]).map(h => pill(number(job.scopes[h]) + " " + h, HEALTH[h])))
           : el("span", { class: "muted", text: "no batch yet" }),
@@ -1095,13 +1127,17 @@ async function jobsScreen(client) {
     put(box, table(
       [{ text: "Health", sort: "health" }, { text: "Job", sort: "job" }, "Scopes now", { text: "Last run", sort: "last" },
        { text: "Runs", num: true, sort: "runs" }, { text: "Rows", num: true }, "Store"],
-      rows, view.filters.length ? "No job matches the filters." : all ? "No job matches." : "No job yet.", "job-summaries",
+      rows, view.filters.length ? "No job matches the filters." : all ? "No job matches."
+        : view.range !== "all" ? "No job ran in this period." : "No job yet.", "job-summaries",
       { by: view.sort, order: view.order, onSort: key => { resort(view, key); load(); } }));
-    put(pages, body.total ? pager(view, body.total, load) : null);
+    put(pages, body.outside ? el("div", { class: "outside", text: number(body.outside) + " more job(s) did not run " +
+                                         "in this period" }) : null,
+        body.total ? pager(view, body.total, load) : null);
   };
   const filter = filterButton(view, JOB_SUMMARY_FIELDS, () => { view.offset = 0; load(); });
   main(el("h1", { text: "Jobs" }),
-    el("div", { class: "sub", text: client.name + " · each job once: its scopes' health now, its runs and rows in the period" }),
+    el("div", { class: "sub", text: client.name + " · each job that ran in the period, once: its scopes' health now, " +
+                                    "its runs and rows" }),
     el("div", { class: "filters" }, chips, filter.button, rangeControl(view, () => { view.offset = 0; load(); }),
        el("span", { class: "spacer" }), refreshButton(load)),
     filter.kept, notes, box, pages);
@@ -1109,9 +1145,11 @@ async function jobsScreen(client) {
 }
 
 // a job's Scopes tab: each scope's newest batch, newest first (`scope`: the one it starts at; `several`: the job is in
-// several stores, so a Store column); a row opens the batch
-function scopesTab(client, job, scope, several) {
+// several stores, so a Store column); a row opens the batch. Its period is the job page's, which its tabs share
+// (`periodChanged`: called when it changes)
+function scopesTab(client, job, scope, several, periodChanged) {
   const view = viewOf(client, "scopes:" + job, { health: "all", sort: "last", order: "desc" });
+  const period = viewOf(client, "job:" + job, {});
   if (scope !== null) { view.filters = [{ field: "scope", op: "equals", value: scope }]; view.health = "all"; view.offset = 0; }
   const chips = el("span", { class: "chips" }), notes = el("div"), box = el("div", { class: "panel", id: "jobs-table" });
   const pages = el("div");
@@ -1119,7 +1157,7 @@ function scopesTab(client, job, scope, several) {
   const load = async () => {
     const mine = ++asked;
     const body = await api("/v1/clients/" + encodeURIComponent(client.id) + "/jobs" + queryString({
-      job, ...rangeQuery(view), health: view.health === "all" ? null : view.health, filter: filterParams(view),
+      job, ...rangeQuery(period), health: view.health === "all" ? null : view.health, filter: filterParams(view),
       sort: view.sort, order: view.order, limit: view.limit, offset: view.offset }));
     if (mine !== asked) return;
     if (!body.jobs.length && view.offset && body.total) { view.offset = 0; return load(); }
@@ -1149,7 +1187,7 @@ function scopesTab(client, job, scope, several) {
       [{ text: "Health", sort: "health" }, { text: "Scope", sort: "job" }, several ? { text: "Store", sort: "store" } : null,
        { text: "Last batch", sort: "last" }, { text: "Duration", num: true, sort: "duration" },
        { text: "Rows", num: true, sort: "rows" }, "Last 24 h", "Issue"].filter(Boolean),
-      rows, view.filters.length ? "No scope matches the filters." : view.range !== "all" ? "No scope ran in this period."
+      rows, view.filters.length ? "No scope matches the filters." : period.range !== "all" ? "No scope ran in this period."
         : all ? "No scope matches." : "No batch yet.", "scopes",
       { by: view.sort, order: view.order, onSort: key => { resort(view, key); load(); } }));
     put(pages, body.outside ? el("div", { class: "outside", text: number(body.outside) + " more scope(s) last ran " +
@@ -1158,7 +1196,7 @@ function scopesTab(client, job, scope, several) {
   };
   const filter = filterButton(view, SCOPE_FIELDS, () => { view.offset = 0; load(); });
   return { node: el("div", {}, el("div", { class: "filters" }, chips, filter.button,
-                                  rangeControl(view, () => { view.offset = 0; load(); })),
+                                  rangeControl(period, () => { view.offset = 0; load(); if (periodChanged) periodChanged(); })),
                     filter.kept, notes, box, pages), load };
 }
 
@@ -1310,17 +1348,22 @@ async function runsScreen(client) {
 }
 
 // the runs of the jobs (sw_runs), newest first: how each ended, its batches and passes, and what failed where no batch
-// shows it. `job`: one job's (its page's Runs tab: no job column, no job filter; `several`: in several stores, so a Store
-// column); `status`, `jobFilter`: where the Runs page starts (a link's ?status= or ?job=); `refresh`: the list has its
-// own refresh button
-function runsTable(client, { job = null, several = true, status = null, jobFilter = null, refresh = false } = {}) {
+// shows it. `job`: one job's (its page's Runs tab: no job column, no job filter, the job page's period, which its tabs
+// share; `several`: in several stores, so a Store column; `periodChanged`: called when the period changes); `status`,
+// `jobFilter`: where the Runs page starts (a link's ?status= or ?job=), at the link's period (`carried`, periodOf's);
+// `refresh`: the list has its own refresh button
+function runsTable(client, { job = null, several = true, status = null, jobFilter = null, carried = null,
+                             refresh = false, periodChanged = null } = {}) {
   const view = viewOf(client, job ? "runs-of:" + job : "job-runs", { status: "all", sort: "started", order: "desc" });
-  // a link's runs (the overview's Failed runs: their jobs' latest runs, however old) are in the list whatever their age
-  if (status) { view.status = status; view.offset = 0; view.range = "all"; }
+  const period = job ? viewOf(client, "job:" + job, {}) : view;
+  if (status) { view.status = status; view.offset = 0; }
   if (jobFilter) {
     view.filters = [{ field: "job", op: "equals", value: jobFilter }];
-    Object.assign(view, { status: "all", offset: 0, range: "all" });
+    Object.assign(view, { status: status || "all", offset: 0 });
   }
+  // a link's runs are in the list at the period it carries (the overview's Failed runs card: the overview's), or
+  // whatever their age
+  if (status || jobFilter || carried) Object.assign(period, carried || { range: "all", from: "", to: "" });
   const chips = el("span", { class: "chips" }), notes = el("div"), box = el("div", { class: "panel" });
   const pages = el("div"), logs = Boolean(client.logs && client.logs.length);
   several = several || !job;                     // the Runs page always has its Store column
@@ -1328,7 +1371,7 @@ function runsTable(client, { job = null, several = true, status = null, jobFilte
   const load = async () => {
     const mine = ++asked;
     const body = await api("/v1/clients/" + encodeURIComponent(client.id) + "/job-runs" + queryString({
-      job, ...rangeQuery(view), status: view.status === "all" ? null : view.status, filter: filterParams(view),
+      job, ...rangeQuery(period), status: view.status === "all" ? null : view.status, filter: filterParams(view),
       sort: view.sort, order: view.order, limit: view.limit, offset: view.offset }));
     if (mine !== asked) return;
     const all = Object.values(body.counts).reduce((a, b) => a + b, 0);
@@ -1342,7 +1385,7 @@ function runsTable(client, { job = null, several = true, status = null, jobFilte
         runHash(client, run.store, run.run_id, run.job) },
       el("td", {}, pill(run.status, RUN_STATUS[run.status])),
       job ? el("td", { class: "mono", text: run.run_id })
-          : el("td", {}, el("div", { class: "job" }, rowLink(jobHash(client, run.job), run.job)),
+          : el("td", {}, el("div", { class: "job" }, rowLink(jobHash(client, run.job, null, periodQuery(period)), run.job)),
                el("div", { class: "scope mono", text: run.run_id })),
       several ? el("td", { text: run.store }) : null, el("td", {}, when(run.started_at)),
       el("td", { class: "num", text: duration(run.duration_ms) }),
@@ -1358,21 +1401,21 @@ function runsTable(client, { job = null, several = true, status = null, jobFilte
        { text: "Started", sort: "started" }, { text: "Duration", num: true, sort: "duration" },
        { text: "Batches", num: true }, { text: "Passes", num: true }, { text: "Before a batch", num: true }, "Error",
        logs ? "Log" : null].filter(Boolean),
-      rows, view.filters.length ? "No run matches the filters." : view.range === "all"
+      rows, view.filters.length ? "No run matches the filters." : period.range === "all"
         ? "No run is recorded in these stores." : "No run in this period.", job ? "runs-of-job" : "job-runs",
       { by: view.sort, order: view.order, onSort: key => { resort(view, key); load(); } }));
     put(pages, body.total ? pager(view, body.total, load) : null);
   };
   const filter = filterButton(view, job ? RUN_OF_JOB_FIELDS : JOB_RUN_FIELDS, () => { view.offset = 0; load(); });
   return { node: el("div", {}, el("div", { class: "filters" }, chips, filter.button,
-                                  rangeControl(view, () => { view.offset = 0; load(); }),
+                                  rangeControl(period, () => { view.offset = 0; load(); if (periodChanged) periodChanged(); }),
                                   refresh ? [el("span", { class: "spacer" }), refreshButton(load)] : null),
                     filter.kept, notes, box, pages), load };
 }
 
-// Runs: every run of every job, newest first (a link's ?status= or ?job= is where it starts)
-async function jobRunsScreen(client, status, job) {
-  const runs = runsTable(client, { status, jobFilter: job, refresh: true });
+// Runs: every run of every job, newest first (a link's ?status= or ?job= is where it starts, at its ?period=)
+async function jobRunsScreen(client, status, job, carried) {
+  const runs = runsTable(client, { status, jobFilter: job, carried, refresh: true });
   main(el("h1", { text: "Runs" }),
     el("div", { class: "sub", text: client.name + " · every run of every job, newest first, also those that failed " +
                 "before a batch" }), runs.node);
@@ -1681,7 +1724,7 @@ function runLogPanel(client, store, runId, job, { listBatches = true } = {}) {
   };
   levelChips(chips, view, counts, () => part.load());
   drawBatches();
-  return { node: el("div", { class: "panel log" }, el("h3", {}, "Log", sub), bar, where, part.node),
+  return { node: el("div", { class: "panel log unclipped" }, el("h3", {}, "Log", sub), bar, where, part.node),
            load: () => Promise.all([part.load(), loadBatches()]) };
 }
 
@@ -1709,7 +1752,7 @@ function batchLogPanel(client, store, batch) {
   const chips = el("span", { class: "chips" });
   const load = () => Promise.all(groups.map(group => group.load()));
   levelChips(chips, view, null, load);
-  return { node: el("div", { class: "panel log" },
+  return { node: el("div", { class: "panel log unclipped" },
                     el("h3", {}, "Log", el("small", { text: "this batch's lines, from each run that worked on it" })),
                     el("div", { class: "pbar" }, el("div", { class: "filters" }, chips, searchBox(view, load))),
                     groups.map(group => group.node)), load };
@@ -1829,8 +1872,8 @@ async function jobRunScreen(client, store, runId, job, tab) {
 }
 
 // a job's Summary tab: its runs and batches in a period (the last 15 minutes by default), its outputs and rejected rows
-function jobSummary(client, job) {
-  const view = viewOf(client, "job:" + job, {});
+function jobSummary(client, job, periodChanged) {
+  const view = viewOf(client, "job:" + job, {});             // the job page's period, which its tabs share
   const body = el("div"), notes = el("div");
   let asked = 0;
   const load = async () => {
@@ -1850,39 +1893,57 @@ function jobSummary(client, job) {
       panel("Outputs", "the period's batches", outputsBody(data.outputs)),
       panel("Rejected, by error", "the period's batches", rejectionsTable(client, null, job, data.rejections, "job-rejections")));
   };
-  return { node: el("div", {}, el("div", { class: "filters" }, rangeControl(view, load)), notes, body), load };
+  return { node: el("div", {}, el("div", { class: "filters" }, rangeControl(view, () => {
+    load(); if (periodChanged) periodChanged(); })), notes, body), load };
 }
 
 const JOB_TABS = [["summary", "Summary"], ["scopes", "Scopes"], ["runs", "Runs"]];
 
-// one job, every store's: its Summary, its Scopes (each scope's newest batch) and its Runs, as tabs; the line under its
-// name gives its stores and its last run, the tabs how many scopes and runs it has (a Store column only for a job in
+// one job, every store's: its Summary, its Scopes (each scope's newest batch) and its Runs, as tabs that share one
+// period (`carried`: the one the list it was opened from had, periodOf's); the line under its name gives its stores
+// and its last run, the tabs how many scopes and runs they list in the period (a Store column only for a job in
 // several stores)
-async function jobScreen(client, job, tab, scope) {
+async function jobScreen(client, job, tab, scope, carried) {
   tab = JOB_TABS.some(([key]) => key === tab) ? tab : "summary";
   const sub = el("div", { class: "sub", text: client.name }), tabs = el("div", { class: "tabs", role: "tablist" });
-  const summary = async () => (await api("/v1/clients/" + encodeURIComponent(client.id) + "/job-summaries" +
-                                         queryString({ job }))).jobs[0];
+  const base = "/v1/clients/" + encodeURIComponent(client.id), period = viewOf(client, "job:" + job, {});
+  if (carried) Object.assign(period, carried);
+  const summary = async () => (await api(base + "/job-summaries" + queryString({ job }))).jobs[0];
+  const counts = { scopes: null, runs: null };
+  const showTabs = () => put(tabs, JOB_TABS.map(([key, label]) => el("a", {
+    href: jobHash(client, job, key === "summary" ? null : key), role: "tab", class: key === tab ? "on" : null,
+    "aria-selected": String(key === tab) }, label,
+    counts[key] === null || counts[key] === undefined ? null : el("span", { class: "n", text: number(counts[key]) }))));
+  let counted = 0;
+  // the scopes and runs in the period, as the Scopes and Runs tabs count them (their "all" chips, before a filter)
+  const count = async () => {
+    const mine = ++counted, sum = body => Object.values(body.counts).reduce((a, b) => a + b, 0);
+    let scopes, runs;
+    try {
+      [scopes, runs] = await Promise.all([
+        api(base + "/jobs" + queryString({ job, ...rangeQuery(period), limit: 1 })),
+        api(base + "/job-runs" + queryString({ job, ...rangeQuery(period), limit: 1 }))]);
+    } catch (error) { return; }                      // the tab's own list says what failed
+    if (mine !== counted) return;
+    Object.assign(counts, { scopes: sum(scopes), runs: sum(runs) });
+    showTabs();
+  };
   const show = found => {
     const run = found && found.last_run;
     put(sub, client.name + (found ? " · " + (found.stores.length > 1 ? "stores " : "store ") + found.stores.join(", ") : "") +
         (run ? " · last run " + run.status + " " + ago(run.started_at) : ""));
-    const counts = { scopes: found ? Object.values(found.scopes).reduce((a, b) => a + b, 0) : 0,
-                     runs: found ? found.runs.total : 0 };
-    put(tabs, JOB_TABS.map(([key, label]) => el("a", {
-      href: jobHash(client, job, key === "summary" ? null : key), role: "tab", class: key === tab ? "on" : null,
-      "aria-selected": String(key === tab) }, label, key in counts ? el("span", { class: "n", text: number(counts[key]) }) : null)));
   };
   const found = await summary();
   const several = found ? found.stores.length > 1 : client.stores.length > 1;
-  const part = tab === "scopes" ? scopesTab(client, job, scope, several) : tab === "runs" ? runsTable(client, { job, several })
-    : jobSummary(client, job);
+  const part = tab === "scopes" ? scopesTab(client, job, scope, several, count)
+    : tab === "runs" ? runsTable(client, { job, several, periodChanged: count }) : jobSummary(client, job, count);
   show(found);
+  showTabs();
   main(el("div", { class: "crumbs" }, el("a", { href: "#/c/" + encodeURIComponent(client.id) + "/jobs", text: "Jobs" }), " / " + job),
     el("div", { class: "titlebar" }, el("h1", { text: job }),
-       refreshButton(() => Promise.all([summary().then(show), part.load()]))),
+       refreshButton(() => Promise.all([summary().then(show), count(), part.load()]))),
     sub, tabs, part.node);
-  await part.load();
+  await Promise.all([part.load(), count()]);
 }
 
 const LEASE_PILL = { held: "run", expired: "held" };
@@ -1950,7 +2011,7 @@ function renderStores(stores) {
 // --- routing -----------------------------------------------------------------------------------------------
 
 async function route() {
-  const match = location.hash.match(/^#\/c\/([^/]+)\/([a-z-]+)(?:\/([^/?]+))?(?:\/([^?]+))?(?:\?(job|status|scope)=(.*))?$/);
+  const match = location.hash.match(/^#\/c\/([^/]+)\/([a-z-]+)(?:\/([^/?]+))?(?:\/([^?]+))?(?:\?(.*))?$/);
   if (!match) {
     if (state.clients.length) {
       const first = recent().find(id => state.clients.some(c => c.id === id)) || state.clients[0].id;
@@ -1958,8 +2019,8 @@ async function route() {
     } else main(el("div", { class: "empty", text: "No client is listed for you." }));
     return;
   }
-  const [, id, view, store, jobId, param, value] = match;
-  const job = param === "job" ? value : null;
+  const [, id, view, store, jobId, search] = match;
+  const query = new URLSearchParams(search || ""), job = query.get("job"), carried = periodOf(query.get("period"));
   const client = state.clients.find(c => c.id === decodeURIComponent(id));
   if (!client) { main(el("div", { class: "empty err", text: "No such client." })); return; }
   if (!state.client || state.client.id !== client.id) {
@@ -1978,16 +2039,13 @@ async function route() {
   try {
     if (view === "overview") await overviewScreen(client);
     else if (view === "jobs") await jobsScreen(client);
-    else if (view === "batch") await batchScreen(client, decodeURIComponent(store), decodeURIComponent(jobId),
-                                                  job ? decodeURIComponent(job) : null);
-    else if (view === "job-runs") await jobRunsScreen(client, param === "status" ? decodeURIComponent(value) : null,
-                                                      job ? decodeURIComponent(job) : null);
+    else if (view === "batch") await batchScreen(client, decodeURIComponent(store), decodeURIComponent(jobId), job);
+    else if (view === "job-runs") await jobRunsScreen(client, query.get("status"), job, carried);
     else if (view === "job" && store) await jobScreen(client, decodeURIComponent(store), jobId || null,
-                                                      param === "scope" ? decodeURIComponent(value) : null);
+                                                      query.get("scope"), carried);
     else if (view === "job-run") {
       const [run, tab] = (jobId || "").split("/");           // <run id>/log: its Log tab
-      await jobRunScreen(client, decodeURIComponent(store), decodeURIComponent(run), job ? decodeURIComponent(job) : null,
-                         tab === "log" ? "log" : null);
+      await jobRunScreen(client, decodeURIComponent(store), decodeURIComponent(run), job, tab === "log" ? "log" : null);
     }
     else if (view === "runs") await runsScreen(client);
     else if (view === "leases") await leasesScreen(client);

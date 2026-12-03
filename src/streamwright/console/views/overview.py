@@ -78,29 +78,40 @@ def _summaries(opened):
     return found, failed, stores, batch + runs + needs.other_items(expired, stores)
 
 
-def overview(opened):
+def overview(opened, *, since=None, until=None, now=None):
     """
-    The client's stores (reachable, pending migrations), its jobs and scopes counted by health, its failed runs (jobs
-    whose latest run failed where no batch shows it), how many items need a person (`attention`) and, of the cards'
-    items, how many a person acknowledged; the items are `attention`'s.
+    The client's stores (reachable, pending migrations), its jobs and scopes, and of what happened in [since, until)
+    (aware datetimes; with neither, any time) as the attention list places it: its scopes counted by health (each by
+    its newest batch's end, or start while it runs), its failed runs (jobs whose latest run failed where no batch shows
+    it) and, of the cards' items, how many a person acknowledged. `attention`: how many items need a person, any time
+    (the menu's badge); the items are `attention`'s.
     """
+    now = now or datetime.datetime.now(datetime.UTC)
     found, failed, stores, items = _summaries(opened)
     indexed = [entry for part in found.values() for entry in part["index"]]
-    counts = {health: sum(1 for entry in indexed if entry["health"] == health) for health in HEALTHS}
-    acked = [needs.group_of(item) for item in items if item["ack"]]
+    shown = [entry for entry in indexed
+             if _within(entry["batch"].get("finished_at") or entry["batch"]["created_at"], since, until, now)]
+    happened = [item for item in items if _happened(item, since, until, now)]
+    counts = {health: sum(1 for entry in shown if entry["health"] == health) for health in HEALTHS}
+    acked = [needs.group_of(item) for item in happened if item["ack"]]
     names = {entry["batch"]["job_name"] for entry in indexed} | {run["job_name"] for part in found.values()
                                                                 for run in part["runs"]}
-    counts.update(failed_runs=sum(1 for item in items if item["kind"] == "run"),     # failures no batch shows
+    counts.update(failed_runs=sum(1 for item in happened if item["kind"] == "run"),     # failures no batch shows
                   attention=sum(1 for item in items if not item["ack"]), jobs=len(names), scopes=len(indexed),
                   acknowledged={"failed": acked.count("failed"), "held": acked.count("held"),
                                 "rejected": acked.count("rejected"), "failed_runs": acked.count("run")})
     return {"client": opened.client.id, "name": opened.client.name, "stores": stores, "counts": counts}, failed
 
 
+def _within(text, since, until, now):
+    """Whether a time (ISO text; none: now) is in [since, until)."""
+    when = _time(text) or now
+    return (since is None or when >= since) and (until is None or when < until)
+
+
 def _happened(item, since, until, now):
     """Whether an item happened in [since, until): one with no time (a store down) happens now."""
-    when = _time(item.get("since")) or now
-    return (since is None or when >= since) and (until is None or when < until)
+    return _within(item.get("since"), since, until, now)
 
 
 def _fill(opened, items, now):
